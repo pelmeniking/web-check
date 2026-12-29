@@ -1,36 +1,99 @@
-<h2 id="bkmrk-web-check">web-check</h2>
-<p id="bkmrk-simple-website-check">Simple Website Check for use in PowerShell</p>
-<h3 id="bkmrk-usage">Usage</h3>
-<p id="bkmrk-copy-wc.ps1-to-an-lo">Copy <code>wc.ps1</code> to an location of your choice</p>
-<p id="bkmrk-example"><em>Example</em></p>
-<pre id="bkmrk-c%3A%5Ctools"><code class="language-shell">C:\Tools</code></pre>
-<p id="bkmrk-copy-function-to-you">Copy function to your PowerShell Profile</p>
-<p id="bkmrk-example-1"><em>Example</em></p>
-<p id="bkmrk-microsoft.powershell"><code>Microsoft.PowerShell_profile.ps1</code></p>
+# web-check
+
+Simple website check for PowerShell. It tests a host or URL step by step and
+shows where a connection breaks:
+
+| Step | What is checked |
+|------|-----------------|
+| DNS  | Name resolution (IPv4 and IPv6) |
+| TCP  | Connection to the port, with timeout |
+| TLS  | Handshake and certificate: name, chain, expiry date |
+| HTTP | Status code, including the redirect chain |
+
+## Requirements
+
+- Windows PowerShell 5.1 or PowerShell 7
+- `curl.exe` for the HTTP step (included in Windows 10 1803 and later)
+
+## Installation
+
+Copy `wc.ps1` into a folder that is in your `PATH`, for example `C:\Tools`.
+After that the command `wc` works in every PowerShell window. No profile
+function is needed.
+
+If you do not want to change `PATH`, add an alias to your PowerShell profile
+instead (`notepad $PROFILE`):
 
 ```powershell
-function webcheck {
-    param(
-        [string]$Target
-    )
-
-    $script = "C:\Tools\webcheck.ps1"
-
-    if ($Target -match "https?://") {
-        $Target = ([uri]$Target).Host
-    }
-
-    & $script -HostName $Target
-}
-
-Set-Alias wc webcheck
+Set-Alias wc C:\Tools\wc.ps1
 ```
 
-</code></pre>
-<p id="bkmrk-save-the-profile.">Save the profile.</p>
-<p id="bkmrk-%C2%A0"></p>
-<p id="bkmrk-after-adding-everyth">After adding everything you can use the command <code>wc</code> or <code>webcheck</code> followed by an adress to check the webseite.</p>
-<p id="bkmrk-example-2"><em>Example</em></p>
-<p id="bkmrk-%3E_-wc-https%3A%2F%2Fexampl">&gt;_ wc https://example.com<br>===== WEB CHECK =====<br>Host: example.com</p>
-<p id="bkmrk-dns%3A-ok-%28104.18.26.1">DNS: OK (104.18.26.120)<br>TCP 443: OK<br>HTTP: probing...<br>TLS Handshake: OK<br>HTTP/1.1 200 OK</p>
-<p id="bkmrk-%3D%3D%3D%3D%3D-summary-%3D%3D%3D%3D%3Dd">===== SUMMARY =====<br>DNS OK | TCP OK | TLS OK</p>
+## Usage
+
+```powershell
+wc example.com
+wc https://example.com/login
+wc example.com:8443
+wc example.com -Port 8443 -TimeoutSec 10
+wc http://intranet.local
+```
+
+Without a scheme, `https://` is assumed. A port and path in the URL are used
+for the check.
+
+| Parameter       | Default | Meaning |
+|-----------------|---------|---------|
+| `-Target`       |         | Host, `host:port` or URL. Accepts pipeline input. |
+| `-Port`         | 443 / 80 | Overrides the port from the URL. |
+| `-TimeoutSec`   | 5       | Timeout per network step. |
+| `-CertWarnDays` | 14      | Warn if the certificate expires within this many days. |
+| `-PassThru`     |         | Also return one result object per target. |
+
+## Example output
+
+```text
+PS> wc example.com
+===== WEB CHECK =====
+Target: https://example.com/
+
+DNS   OK    104.18.26.120, 104.18.27.120
+TCP   OK    104.18.26.120 port 443 (14 ms)
+TLS   OK    Tls13, example.com (issuer: Example CA), expires 2027-01-15 (60 days)
+HTTP  OK    200
+
+===== SUMMARY =====
+DNS OK | TCP OK | TLS OK | HTTP OK
+```
+
+Each step reports one of these states:
+
+- `OK`: the step passed.
+- `WARN`: it works, but needs attention. The certificate expires soon, or the
+  final response is still a redirect.
+- `FAIL`: the step failed. Later steps that depend on it are skipped. An
+  invalid certificate is a `FAIL`, but the HTTP status is still shown.
+- `SKIP`: the step does not apply (IP address as target, plain `http://`) or
+  an earlier step failed.
+
+HTTP status codes of 400 and above count as `FAIL`.
+
+## Use in scripts
+
+The exit code is `0` if no step failed and `1` otherwise:
+
+```powershell
+wc example.com
+if ($LASTEXITCODE -ne 0) { Write-Warning 'example.com has a problem' }
+```
+
+With `-PassThru` you get objects for further processing:
+
+```powershell
+'example.com', 'github.com' | wc -PassThru |
+    Format-Table Host, Dns, Tcp, Tls, Http, HttpStatus, CertDaysLeft
+```
+
+The object contains `Target`, `Host`, `Port`, `IPAddress`, `Dns`, `Tcp`,
+`TcpMs`, `Tls`, `TlsProtocol`, `CertSubject`, `CertIssuer`, `CertExpires`,
+`CertDaysLeft`, `Http`, `HttpStatus`, `RedirectChain`, `FinalUrl` and
+`Success`.
